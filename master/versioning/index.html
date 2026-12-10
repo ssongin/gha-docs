@@ -742,10 +742,12 @@ to display the version selector.</p>
 </tbody>
 </table>
 <p>Mike retains the generated files for other versions when a version is deployed.
-When a PR closes, the reusable workflow deletes its <code>pr-&lt;number&gt;</code> version.
-On the first deployment after migrating from the previous publisher, the
-workflow removes its incompatible <code>versions.json</code> manifest; existing published
-files are left in place.</p>
+The reusable workflow reconciles published <code>pr-&lt;number&gt;</code> versions against open
+PRs after each deployment and removes previews for closed PRs. This also cleans
+up previews if a PR-close workflow run is cancelled or missed. On the first
+deployment after migrating from the previous publisher, the workflow removes
+its incompatible <code>versions.json</code> manifest; existing published files are left in
+place.</p>
 <h2 id="configure-the-version-selector">Configure the version selector</h2>
 <p>The site configuration enables Mike's MkDocs plugin and Material's selector:</p>
 <pre><code class="language-yaml">plugins:
