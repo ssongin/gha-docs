@@ -21,5 +21,10 @@
     "aliases": [
       "latest"
     ]
+  },
+  {
+    "version": "v0.1.6",
+    "title": "v0.1.6",
+    "aliases": []
   }
 ]
