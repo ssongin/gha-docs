@@ -1,13 +1,28 @@
 # Description and purpose
 
-**gh-docs** is a way to publish a repository's Markdown documentation as a website. It combines:
+**gh-docs** publishes a repository's Markdown documentation as a static
+website. It combines:
 
-- [VitePress](https://vitepress.dev/) to turn Markdown into a static website.
-- GitHub Actions to build and publish that website to GitHub Pages.
-- Pull request previews and tagged documentation versions.
+- [MkDocs](https://www.mkdocs.org/) and the
+  [Material theme](https://squidfunk.github.io/mkdocs-material/) to build the
+  site.
+- Reusable GitHub Actions workflows to publish it to GitHub Pages.
+- [Mike](https://github.com/jimporter/mike) to preserve tagged documentation
+  versions and provide a version selector.
+- Temporary previews for same-repository pull requests.
 
-Keep the docs and the application in one repository, so documentation changes can be reviewed with code changes. The VitePress project and its npm dependencies stay under `docs/`; Java, Go, and other applications do not need a `package.json` in their root.
+Keep the docs and application in one repository, so documentation changes can
+be reviewed alongside code changes. The MkDocs configuration is at the
+repository root and Python requirements are in `docs/`; applications do not
+need to add Node.js dependencies.
 
-The publishing workflow updates a `gh-pages` branch. The current docs are served from the site root, release versions from paths such as `/versions/v1.2.3/`, and active pull request previews from paths such as `/pr-42/`. A navigation selector lets readers switch between the versions that are currently published.
+The publishing workflow updates a `gh-pages` branch. Current documentation is
+published as the `master` version with a `latest` alias; release versions use
+their tag names, such as `/v1.2.3/`. Pull request previews use hidden Mike
+versions such as `/pr-42/`, so they are not shown in the public version
+selector.
 
-GitHub Pages serves static files, so the published site does not need a running application server. See [Usage](usage.md) to add docs and configure publishing, [Versioning](versioning.md) for the selector and release paths, or [Local run](local-run.md) to preview and build the site on your machine.
+GitHub Pages serves static files, so the published site does not need a running
+application server. See [Usage](usage.md) to configure publishing,
+[Versioning](versioning.md) for Mike behavior, or [Local run](local-run.md) to
+preview and build the site locally.

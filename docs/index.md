@@ -1,27 +1,20 @@
----
-layout: home
+# gh-docs
 
-hero:
-  name: gh-docs
-  text: Documentation for your repository
-  tagline: Write Markdown, publish it to GitHub Pages, and preview changes in pull requests—without adding Node.js files to your application root.
-  actions:
-    - theme: brand
-      text: Get started
-      link: /description
-    - theme: alt
-      text: VitePress
-      link: https://vitepress.dev/
+Publish repository documentation as a static GitHub Pages site using
+[MkDocs Material](https://squidfunk.github.io/mkdocs-material/). Reusable
+GitHub Actions build and publish the site, while
+[Mike](https://github.com/jimporter/mike) preserves released versions and adds
+the version selector.
 
-features:
-  - title: Keep docs with your code
-    details: Write documentation in Markdown under docs/ and review changes alongside your application.
-  - title: Preview pull requests
-    details: Publish temporary previews for active same-repository pull requests.
-  - title: Publish versions
-    details: Keep the latest docs, tagged releases, and active previews available from one site.
----
+## What gh-docs provides
 
-gh-docs turns Markdown files into a static website and provides GitHub Actions workflows to publish it to GitHub Pages. The documentation tooling lives under `docs/`, so it does not add Node.js files to your application root.
+- Keep Markdown documentation alongside application code.
+- Preview documentation changes in same-repository pull requests.
+- Publish current and tagged documentation versions without overwriting older
+  releases.
+- Use a searchable, responsive Material for MkDocs site.
+
+Start with [Usage](usage.md) to configure the reusable workflows, or see
+[Local run](local-run.md) to build the site on your machine.
 
 

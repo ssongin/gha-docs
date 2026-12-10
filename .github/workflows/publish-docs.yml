@@ -7,38 +7,28 @@ on:
         description: Canonical GitHub Pages URL, including any repository path.
         required: true
         type: string
-      docs_dir:
-        description: Documentation source directory.
+      python_version:
+        description: Python version used to build the documentation.
         required: false
-        default: docs
+        default: '3.12'
         type: string
-      dist_dir:
-        description: Build output directory.
+      requirements_file:
+        description: Pip requirements file for documentation dependencies.
         required: false
-        default: docs/.vitepress/dist
-        type: string
-      install_command:
-        description: Dependency install command; use an empty string to skip.
-        required: false
-        default: npm ci --prefix "$DOCS_DIR"
-        type: string
-      build_command:
-        description: Static site build command.
-        required: false
-        default: npm --prefix "$DOCS_DIR" run docs:build
-        type: string
-      node_version:
-        description: Node.js version used by the build.
-        required: false
-        default: '22'
+        default: docs/requirements.txt
         type: string
       pages_branch:
-        description: Branch used to publish the combined site and previews.
+        description: Branch used to publish the versioned documentation.
         required: false
         default: gh-pages
         type: string
-      deployment_path:
-        description: Optional subdirectory for a versioned documentation deployment.
+      version:
+        description: Mike version identifier for a non-PR deployment.
+        required: false
+        default: master
+        type: string
+      version_aliases:
+        description: Space-separated Mike aliases to update for this version.
         required: false
         default: ''
         type: string
@@ -60,241 +50,176 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          persist-credentials: false
+          persist-credentials: true
 
-      - name: Set up Node.js
-        if: github.event_name != 'pull_request' || github.event.action != 'closed'
-        uses: actions/setup-node@v4
+      - name: Check out source for preview removal
+        if: github.event_name == 'pull_request' && github.event.action == 'closed'
+        uses: actions/checkout@v4
         with:
-          node-version: ${{ inputs.node_version }}
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: true
 
-      - name: Install dependencies
-        if: (github.event_name != 'pull_request' || github.event.action != 'closed') && inputs.install_command != ''
+      - name: Prepare Pages branch
         env:
-          DOCS_DIR: ${{ inputs.docs_dir }}
+          PAGES_BRANCH: ${{ inputs.pages_branch }}
         shell: bash
-        run: ${{ inputs.install_command }}
+        run: |
+          git check-ref-format --branch "$PAGES_BRANCH"
+          current_branch="$(git branch --show-current)"
+          if [[ -n "$current_branch" && "$current_branch" == "$PAGES_BRANCH" ]]; then
+            echo "The Pages branch must be different from the checked-out source branch." >&2
+            exit 1
+          fi
 
-      - name: Compute site paths
+          set +e
+          git ls-remote --exit-code origin "refs/heads/$PAGES_BRANCH" >/dev/null
+          status=$?
+          set -e
+
+          if [[ "$status" -eq 0 ]]; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$PAGES_BRANCH:refs/heads/$PAGES_BRANCH"
+          elif [[ "$status" -ne 2 ]]; then
+            exit "$status"
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Migrate legacy version manifest
+        env:
+          PAGES_BRANCH: ${{ inputs.pages_branch }}
+          MIGRATION_DIR: ${{ runner.temp }}/gh-pages-migration
+        shell: bash
+        run: |
+          if ! git show-ref --verify --quiet "refs/heads/$PAGES_BRANCH"; then
+            exit 0
+          fi
+
+          git worktree add "$MIGRATION_DIR" "$PAGES_BRANCH"
+          trap 'git worktree remove --force "$MIGRATION_DIR" >/dev/null 2>&1 || true' EXIT
+
+          manifest="$MIGRATION_DIR/versions.json"
+          if [[ ! -f "$manifest" ]]; then
+            exit 0
+          fi
+
+          manifest_type="$(python - "$manifest" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          try:
+              versions = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          except (OSError, json.JSONDecodeError):
+              print("legacy")
+          else:
+              is_mike_manifest = isinstance(versions, list) and all(
+                  isinstance(item, dict)
+                  and {"version", "title", "aliases"}.issubset(item)
+                  for item in versions
+              )
+              print("mike" if is_mike_manifest else "legacy")
+          PY
+          )"
+
+          if [[ "$manifest_type" == "legacy" ]]; then
+            git -C "$MIGRATION_DIR" config user.name "github-actions[bot]"
+            git -C "$MIGRATION_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$MIGRATION_DIR" rm -- versions.json
+            git -C "$MIGRATION_DIR" commit -m "Remove legacy docs version manifest"
+            git -C "$MIGRATION_DIR" push origin "$PAGES_BRANCH"
+          fi
+
+      - name: Install documentation dependencies
+        env:
+          REQUIREMENTS_FILE: ${{ inputs.requirements_file }}
+        run: python -m pip install --requirement "$REQUIREMENTS_FILE"
+
+      - name: Compute deployment paths
         id: site
         env:
           PAGES_URL: ${{ inputs.pages_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
-          DEPLOYMENT_PATH: ${{ inputs.deployment_path }}
+          VERSION: ${{ inputs.version }}
         run: |
           node <<'NODE'
           const siteUrl = new URL(process.env.PAGES_URL)
           if (!['http:', 'https:'].includes(siteUrl.protocol)) {
             throw new Error('pages_url must be an HTTP or HTTPS URL')
           }
+          if (siteUrl.search || siteUrl.hash) {
+            throw new Error('pages_url must not contain a query string or fragment')
+          }
+          if (!siteUrl.pathname.endsWith('/')) siteUrl.pathname += '/'
 
-          const sitePath = siteUrl.pathname.replace(/\/+$/, '')
           const isPullRequest = process.env.IS_PULL_REQUEST === 'true'
-          const prNumber = process.env.PR_NUMBER
-          if (isPullRequest && !/^\d+$/.test(prNumber || '')) {
+          const version = isPullRequest ? `pr-${process.env.PR_NUMBER}` : process.env.VERSION
+          if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(version) || version.includes('..')) {
+            throw new Error(`Unsupported Mike version identifier: ${version}`)
+          }
+          if (isPullRequest && !/^pr-\d+$/.test(version)) {
             throw new Error('A valid pull request number is required')
           }
 
-          const requestedPath = process.env.DEPLOYMENT_PATH
-          const targetPath = isPullRequest ? `pr-${prNumber}` : requestedPath
-          if (isPullRequest && requestedPath) {
-            throw new Error('deployment_path cannot be set for pull requests')
-          }
-          if (targetPath && !(
-            (isPullRequest && /^pr-\d+$/.test(targetPath)) ||
-            (!isPullRequest && /^versions\/v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(targetPath))
-          )) {
-            throw new Error(`Unsupported deployment path: ${targetPath}`)
-          }
-          const base = `${sitePath}/${targetPath ? `${targetPath}/` : ''}` || '/'
-          const previewUrl = targetPath
-            ? isPullRequest
-              ? new URL(`${targetPath}/`, `${siteUrl.origin}${sitePath}/`).toString()
-              : ''
+          const previewUrl = isPullRequest
+            ? new URL(`${version}/`, siteUrl).toString()
             : ''
-
-          const fs = require('node:fs')
-          fs.appendFileSync(
+          require('node:fs').appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `base=${base}\ntarget_path=${targetPath}\npreview_url=${previewUrl}\n`
+            `version=${version}\npages_url=${siteUrl.toString()}\npreview_url=${previewUrl}\n`
           )
           NODE
 
-      - name: Build static documentation
-        if: github.event_name != 'pull_request' || github.event.action != 'closed'
+      - name: Deploy pull request preview
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:
-          DOCS_BASE: ${{ steps.site.outputs.base }}
-          DOCS_PREVIEW: ${{ github.event_name == 'pull_request' }}
-          DOCS_PAGES_URL: ${{ inputs.pages_url }}
-          DOCS_DIR: ${{ inputs.docs_dir }}
-          BUILD_COMMAND: ${{ inputs.build_command }}
-          DIST_DIR: ${{ inputs.dist_dir }}
-        shell: bash
-        run: |
-          bash -eo pipefail -c "$BUILD_COMMAND"
-          if [[ ! -d "$DIST_DIR" ]]; then
-            echo "Build output directory does not exist: $DIST_DIR" >&2
-            exit 1
-          fi
-
-      - name: Check out or initialize Pages branch
-        env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.site.outputs.version }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PAGES_BRANCH: ${{ inputs.pages_branch }}
-          PUBLISH_DIR: ${{ runner.temp }}/gh-pages-publish
-        shell: bash
-        run: |
-          git check-ref-format --branch "$PAGES_BRANCH"
-          case "$PUBLISH_DIR/" in
-            "$GITHUB_WORKSPACE/"*)
-              echo "Publishing repository must be outside the source checkout." >&2
-              exit 1
-              ;;
-          esac
-          mkdir "$PUBLISH_DIR"
-          git init --initial-branch="$PAGES_BRANCH" "$PUBLISH_DIR"
-          test "$(git -C "$PUBLISH_DIR" rev-parse --show-toplevel)" = "$PUBLISH_DIR"
-          git -C "$PUBLISH_DIR" config user.name "github-actions[bot]"
-          git -C "$PUBLISH_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          DOCS_PAGES_URL: ${{ steps.site.outputs.pages_url }}
+        run: >-
+          mike deploy --push --branch "$PAGES_BRANCH"
+          --title "PR #$PR_NUMBER" --prop-set hidden=true "$VERSION"
 
-          remote="https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          if git -c http.extraheader="$auth_header" ls-remote --exit-code "$remote" "refs/heads/$PAGES_BRANCH" >/dev/null; then
-            git -C "$PUBLISH_DIR" -c http.extraheader="$auth_header" fetch --depth=1 "$remote" "$PAGES_BRANCH"
-            git -C "$PUBLISH_DIR" checkout -B "$PAGES_BRANCH" FETCH_HEAD
-          else
-            git -C "$PUBLISH_DIR" symbolic-ref HEAD "refs/heads/$PAGES_BRANCH"
-          fi
-          test "$(git -C "$PUBLISH_DIR" symbolic-ref --short HEAD)" = "$PAGES_BRANCH"
-
-      - name: Update site or remove closed preview
+      - name: Deploy documentation version
+        if: github.event_name != 'pull_request'
         env:
-          TARGET_PATH: ${{ steps.site.outputs.target_path }}
+          VERSION: ${{ steps.site.outputs.version }}
+          VERSION_ALIASES: ${{ inputs.version_aliases }}
           PAGES_BRANCH: ${{ inputs.pages_branch }}
-          DIST_DIR: ${{ inputs.dist_dir }}
-          PUBLISH_DIR: ${{ runner.temp }}/gh-pages-publish
-          GH_TOKEN: ${{ github.token }}
-          IS_CLOSED_PR: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          DOCS_PAGES_URL: ${{ steps.site.outputs.pages_url }}
         shell: bash
         run: |
-          if [[ -n "$TARGET_PATH" && ! "$TARGET_PATH" =~ ^pr-[0-9]+$ ]]; then
-            if [[ ! "$TARGET_PATH" =~ ^versions/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-              echo "Refusing unexpected deployment path: $TARGET_PATH" >&2
+          if [[ -n "$VERSION_ALIASES" ]]; then
+            read -r -a aliases <<< "$VERSION_ALIASES"
+            if ((${#aliases[@]} == 0)); then
+              echo "version_aliases must contain at least one alias" >&2
               exit 1
             fi
-          fi
-
-          if [[ "$IS_CLOSED_PR" == "true" ]]; then
-            if [[ -d "$PUBLISH_DIR/$TARGET_PATH" ]]; then
-              rm -rf -- "$PUBLISH_DIR/$TARGET_PATH"
-            fi
-          elif [[ -n "$TARGET_PATH" ]]; then
-            mkdir -p "$PUBLISH_DIR/$TARGET_PATH"
-            rsync -a --delete "$DIST_DIR"/ "$PUBLISH_DIR/$TARGET_PATH"/
-          else
-            rsync -a --delete --exclude='/.git/' --exclude='/pr-*/' --exclude='/versions/' "$DIST_DIR"/ "$PUBLISH_DIR"/
-          fi
-
-          node - "$PUBLISH_DIR" <<'NODE'
-          const fs = require('node:fs')
-          const path = require('node:path')
-          const root = path.resolve(process.argv[2])
-
-          async function main() {
-            const apiBase = `${process.env.GITHUB_API_URL.replace(/\/+$/, '')}/`
-            const openPullRequests = new Set()
-            let page = 1
-            while (true) {
-              const url = new URL(`repos/${process.env.GITHUB_REPOSITORY}/pulls`, apiBase)
-              url.searchParams.set('state', 'open')
-              url.searchParams.set('per_page', '100')
-              url.searchParams.set('page', String(page))
-              const response = await fetch(url, {
-                headers: {
-                  accept: 'application/vnd.github+json',
-                  authorization: `Bearer ${process.env.GH_TOKEN}`,
-                  'x-github-api-version': '2022-11-28'
-                }
-              })
-              if (!response.ok) {
-                throw new Error(`Unable to list open pull requests: ${response.status} ${response.statusText}`)
-              }
-              const pulls = await response.json()
-              for (const pull of pulls) openPullRequests.add(String(pull.number))
-              if (pulls.length < 100) break
-              page++
-            }
-
-            for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-              const match = /^pr-(\d+)$/.exec(entry.name)
-              if (entry.isDirectory() && match && !openPullRequests.has(match[1])) {
-                fs.rmSync(path.join(root, entry.name), { recursive: true, force: true })
-                console.log(`Removed stale preview ${entry.name}`)
-              }
-            }
-
-            const versions = [{ label: 'Latest (master)', path: '' }]
-            const releasesDir = path.join(root, 'versions')
-            if (fs.existsSync(releasesDir)) {
-              const releases = fs.readdirSync(releasesDir, { withFileTypes: true })
-                .filter(entry => entry.isDirectory() && /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(entry.name))
-                .map(entry => entry.name)
-                .sort((left, right) => {
-                  const a = left.slice(1).split('.').map(Number)
-                  const b = right.slice(1).split('.').map(Number)
-                  for (let index = 0; index < 3; index++) {
-                    if (a[index] !== b[index]) return b[index] - a[index]
-                  }
-                  return 0
-                })
-              for (const tag of releases) {
-                versions.push({ label: tag, path: `versions/${tag}/` })
-              }
-            }
-            for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-              if (entry.isDirectory() && /^pr-\d+$/.test(entry.name)) {
-                versions.push({ label: `PR #${entry.name.slice(3)}`, path: `${entry.name}/` })
-              }
-            }
-            fs.writeFileSync(path.join(root, 'versions.json'), `${JSON.stringify(versions, null, 2)}\n`)
-          }
-
-          main().catch(error => {
-            console.error(error)
-            process.exitCode = 1
-          })
-          NODE
-
-          git -C "$PUBLISH_DIR" rev-parse --git-dir
-          git -C "$PUBLISH_DIR" add --all
-          if git -C "$PUBLISH_DIR" diff --cached --quiet; then
-            echo "Pages content is already up to date."
-            exit 0
-          fi
-
-          git -C "$PUBLISH_DIR" var GIT_AUTHOR_IDENT
-          git -C "$PUBLISH_DIR" var GIT_COMMITTER_IDENT
-
-          if [[ "$IS_CLOSED_PR" == "true" ]]; then
-            git -C "$PUBLISH_DIR" commit -m "Remove preview for PR #${{ github.event.pull_request.number }}"
-          elif [[ -n "$TARGET_PATH" ]]; then
-            if [[ "$TARGET_PATH" =~ ^pr- ]]; then
-              git -C "$PUBLISH_DIR" commit -m "Deploy preview for PR #${{ github.event.pull_request.number }}"
-            else
-              git -C "$PUBLISH_DIR" commit -m "Deploy documentation version $TARGET_PATH"
+            mike deploy --push --branch "$PAGES_BRANCH" --update-aliases "$VERSION" "${aliases[@]}"
+            if [[ " ${aliases[*]} " == *" latest "* ]]; then
+              mike set-default --push --branch "$PAGES_BRANCH" latest
             fi
           else
-            git -C "$PUBLISH_DIR" commit -m "Deploy documentation from ${GITHUB_SHA}"
+            mike deploy --push --branch "$PAGES_BRANCH" "$VERSION"
           fi
 
-          remote="https://github.com/${GITHUB_REPOSITORY}.git"
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git -C "$PUBLISH_DIR" -c http.extraheader="$auth_header" push "$remote" "HEAD:refs/heads/$PAGES_BRANCH"
+      - name: Remove closed pull request preview
+        if: github.event_name == 'pull_request' && github.event.action == 'closed'
+        env:
+          VERSION: ${{ steps.site.outputs.version }}
+          PAGES_BRANCH: ${{ inputs.pages_branch }}
+        shell: bash
+        run: |
+          versions="$(mike list --json --branch "$PAGES_BRANCH")"
+          if python -c 'import json, sys; version = sys.argv[1]; sys.exit(0 if any(item["version"] == version for item in json.load(sys.stdin)) else 1)' "$VERSION" <<< "$versions"; then
+            mike delete --push --branch "$PAGES_BRANCH" "$VERSION"
+          else
+            echo "Preview $VERSION is not published; nothing to remove."
+          fi
 
       - name: Add or update PR preview comment
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
