@@ -25,9 +25,3 @@ jobs:
     uses: ./.github/workflows/publish-docs.yml
     with:
       pages_url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-      docs_dir: docs
-      dist_dir: docs/.vitepress/dist
-      install_command: npm ci --prefix docs
-      build_command: npm --prefix docs run docs:build
-      node_version: '22'
-      pages_branch: gh-pages

@@ -30,23 +30,12 @@ jobs:
     uses: ./.github/workflows/publish-docs.yml
     with:
       pages_url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-      docs_dir: docs
-      dist_dir: docs/.vitepress/dist
-      install_command: npm ci --prefix docs
-      build_command: npm --prefix docs run docs:build
-      node_version: '22'
-      pages_branch: gh-pages
-      deployment_path: versions/${{ needs.bump-version-tag.outputs.tag }}
+      version: ${{ needs.bump-version-tag.outputs.tag }}
 
   publish-docs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/publish-docs.yml
     with:
       pages_url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-      docs_dir: docs
-      dist_dir: docs/.vitepress/dist
-      install_command: npm ci --prefix docs
-      build_command: npm --prefix docs run docs:build
-      node_version: '22'
-      pages_branch: gh-pages
-      deployment_path: ${{ startsWith(github.ref, 'refs/tags/v') && format('versions/{0}', github.ref_name) || '' }}
+      version: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'master' }}
+      version_aliases: ${{ startsWith(github.ref, 'refs/tags/v') && '' || 'latest' }}

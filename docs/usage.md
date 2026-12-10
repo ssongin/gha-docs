@@ -1,12 +1,12 @@
 # Usage
 
-This guide covers adding an initial documentation site to a repository and
-configuring GitHub Actions to publish it.
+This guide covers adding a documentation site to a repository and configuring
+GitHub Actions to publish it.
 
-## Add the initial docs files
+## Add the documentation files
 
-Create a `docs/` directory in the application repository. A minimal VitePress
-site needs a package manifest, a config file, and an index page:
+Add the MkDocs configuration and requirements file at the repository root and
+in `docs/`, respectively:
 
 ```text
 your-repository/
@@ -14,33 +14,28 @@ your-repository/
 │   └── workflows/
 │       ├── docs-pr.yml
 │       └── docs-master.yml
-└── docs/
-    ├── .vitepress/
-    │   └── config.mts
-    ├── index.md
-    ├── package.json
-    └── package-lock.json
+├── docs/
+│   ├── index.md
+│   └── requirements.txt
+└── mkdocs.yml
 ```
 
-Copy the `docs/` project and workflow examples from this repository, then edit
-the title, description, sidebar, and navigation in
-`docs/.vitepress/config.mts`. Add Markdown files under `docs/` and link to them
-from the sidebar. For example, `docs/guides/install.md` is linked as
-`/guides/install`.
+Copy this repository's `mkdocs.yml`, `docs/requirements.txt`, and workflow
+examples. Update `site_name`, `site_description`, `site_url`, and `repo_url` in
+`mkdocs.yml`, then add Markdown files under `docs/` and list them in `nav`.
 
-The package files belong inside `docs/`. Installing the docs tooling with
-`npm ci --prefix docs` does not add Node.js files or dependencies to the
-application root.
+The requirements and documentation source are kept under `docs/`, so the
+application does not need Node.js files or dependencies.
 
 ## Configure repository permissions
 
 In the consuming repository, open **Settings → Actions → General → Workflow
 permissions** and allow the `GITHUB_TOKEN` to have read and write permissions.
-The caller workflows still declare the permissions each job needs:
+The caller workflows declare only the permissions each job needs:
 
 | Permission | Access | Used for |
 | --- | --- | --- |
-| `contents` | `write` | Push the generated site to the Pages branch. |
+| `contents` | `write` | Publish the generated site to the Pages branch. |
 | `pull-requests` | `write` | Comment on PRs with preview links. |
 | `contents` | `read` | Check out source or validate a commit without publishing. |
 
@@ -98,9 +93,9 @@ jobs:
       pages_url: https://OWNER.github.io/REPOSITORY/
 ```
 
-Same-repository PR previews are published to `/pr-N/`. The workflow comments
-with the preview link. Closing the PR removes its preview; other closed PR
-previews are also reconciled during publishing.
+Same-repository PR previews are published to `/pr-N/` as hidden Mike versions,
+so they do not appear in the public version selector. The workflow comments
+with the preview link. Closing the PR removes its preview.
 
 ### Publish the main site and remove closed previews
 
@@ -122,36 +117,27 @@ permissions:
 jobs:
   publish-docs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    permissions:
-      contents: write
-      pull-requests: write
     uses: ssongin/gha-docs/.github/workflows/publish-docs.yml@master
     with:
       pages_url: https://OWNER.github.io/REPOSITORY/
 ```
 
-A push to `master` updates the site root. The closed-PR event removes a preview.
-See [Versioning](versioning.md) to configure tagged releases and the version
-selector.
+A push to `master` updates the `master` version and moves the `latest` alias.
+The closed-PR event removes its preview. See [Versioning](versioning.md) for
+tagged releases.
 
-## Reusable publishing workflow inputs and outputs
+## Reusable publishing workflow inputs
 
 The `publish-docs.yml` workflow accepts these `workflow_call` inputs:
 
 | Input | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `pages_url` | string | Yes | — | Canonical GitHub Pages URL, including any project-site path. |
-| `docs_dir` | string | No | `docs` | Documentation source directory. |
-| `dist_dir` | string | No | `docs/.vitepress/dist` | Directory containing the built static site. |
-| `install_command` | string | No | `npm ci --prefix "$DOCS_DIR"` | Dependency install command. Set to an empty string to skip. |
-| `build_command` | string | No | `npm --prefix "$DOCS_DIR" run docs:build` | Static-site build command. |
-| `node_version` | string | No | `22` | Node.js version used by the build. |
-| `pages_branch` | string | No | `gh-pages` | Branch where the combined site and previews are published. |
-| `deployment_path` | string | No | Empty | Optional destination such as `versions/v1.2.3`. |
+| `python_version` | string | No | `3.12` | Python version used to install and run MkDocs and Mike. |
+| `requirements_file` | string | No | `docs/requirements.txt` | Pip requirements file for documentation dependencies. |
+| `pages_branch` | string | No | `gh-pages` | Branch where the versioned site is published. |
+| `version` | string | No | `master` | Mike version identifier for a non-PR deployment. |
+| `version_aliases` | string | No | Empty | Space-separated Mike aliases to update for this version. |
 
-`publish-docs.yml` does not declare reusable-workflow outputs. It publishes the
-files and PR comments as side effects. The separate `bump-version-tag.yml`
-workflow provides a `tag` output when it creates a tag; see
-[Versioning](versioning.md).
-
-For local development and builds, see [Local run](local-run.md).
+The workflow publishes files and updates PR comments as side effects; it has no
+outputs. For local development and builds, see [Local run](local-run.md).
