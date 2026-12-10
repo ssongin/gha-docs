@@ -14,10 +14,12 @@ to display the version selector.
 | Same-repository PR | `pr-<number>` | `/pr-<number>/` | Hidden |
 
 Mike retains the generated files for other versions when a version is deployed.
-When a PR closes, the reusable workflow deletes its `pr-<number>` version.
-On the first deployment after migrating from the previous publisher, the
-workflow removes its incompatible `versions.json` manifest; existing published
-files are left in place.
+The reusable workflow reconciles published `pr-<number>` versions against open
+PRs after each deployment and removes previews for closed PRs. This also cleans
+up previews if a PR-close workflow run is cancelled or missed. On the first
+deployment after migrating from the previous publisher, the workflow removes
+its incompatible `versions.json` manifest; existing published files are left in
+place.
 
 ## Configure the version selector
 
