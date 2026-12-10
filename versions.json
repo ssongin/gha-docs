@@ -14,5 +14,12 @@
     "properties": {
       "hidden": true
     }
+  },
+  {
+    "version": "master",
+    "title": "master",
+    "aliases": [
+      "latest"
+    ]
   }
 ]

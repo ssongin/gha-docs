@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <url>
+         <loc>https://ssongin.github.io/gha-docs/master/</loc>
+         <lastmod>2026-12-10</lastmod>
+    </url>
+    <url>
+         <loc>https://ssongin.github.io/gha-docs/master/description/</loc>
+         <lastmod>2026-12-10</lastmod>
+    </url>
+    <url>
+         <loc>https://ssongin.github.io/gha-docs/master/local-run/</loc>
+         <lastmod>2026-12-10</lastmod>
+    </url>
+    <url>
+         <loc>https://ssongin.github.io/gha-docs/master/usage/</loc>
+         <lastmod>2026-12-10</lastmod>
+    </url>
+    <url>
+         <loc>https://ssongin.github.io/gha-docs/master/versioning/</loc>
+         <lastmod>2026-12-10</lastmod>
+    </url>
+</urlset>
